@@ -1,15 +1,6 @@
-"""
-Парсер выдачи Otodom.
-
-Otodom рендерит страницу Next.js и кладёт все данные выдачи в
-<script id="__NEXT_DATA__" type="application/json">. Оттуда достаём
-структурированные объявления без возни с HTML.
-
-Работает с wiele-lokalizacji (несколько районов в одном запросе):
-район берём из данных самого объявления.
-"""
 import json
 import logging
+import re
 
 from bs4 import BeautifulSoup
 
@@ -17,6 +8,13 @@ from models import Listing
 from parsers import fetch_html
 
 log = logging.getLogger("otodom")
+
+# Цена вида "1 089 000 zł" / "1 089 000 zł" (с неразрывными пробелами)
+RE_LISTING_PRICE = re.compile(r"(\d{1,3}(?:[ \u00a0]\d{3})+)\s*zł")
+
+PRICE_KEYS = {"totalPrice", "price", "basePrice", "amount", "value"}
+LOCATION_KEYS = {"district", "districtName", "subdivision", "subdivisionName",
+                 "city", "cityName", "region", "street", "addressText"}
 
 
 def _to_int(val) -> int | None:
@@ -31,6 +29,123 @@ def _to_float(val) -> float | None:
         return float(str(val).replace(",", "."))
     except (TypeError, ValueError):
         return None
+
+
+def _deep_find(node, predicate, max_depth: int = 8, depth: int = 0):
+    """Рекурсивный поиск первого значения, удовлетворяющего predicate."""
+    if depth > max_depth:
+        return None
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if predicate(k, v):
+                return v
+        for v in node.values():
+            r = _deep_find(v, predicate, max_depth, depth + 1)
+            if r is not None:
+                return r
+    elif isinstance(node, list):
+        for v in node:
+            r = _deep_find(v, predicate, max_depth, depth + 1)
+            if r is not None:
+                return r
+    return None
+
+
+def _coerce_price(v) -> int | None:
+    """Число или {'amount': ..., 'currency': 'PLN'} -> int | None."""
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return int(v) if v > 10000 else None   # отсекаем площади/этажи
+    if isinstance(v, dict):
+        num = None
+        for key in ("amount", "value", "totalAmount", "basePrice"):
+            cand = v.get(key)
+            if isinstance(cand, (int, float)) and not isinstance(cand, bool):
+                if num is None or cand < num:
+                    num = cand   # если список тарифов — берём минимальную
+        return int(num) if num and num > 10000 else None
+    if isinstance(v, list):
+        prices = [_coerce_price(x) for x in v]
+        prices = [p for p in prices if p]
+        return min(prices) if prices else None
+    return None
+
+
+def _extract_price(item: dict) -> int | None:
+    # 1) Прямые поля верхнего уровня
+    for key in ("totalPrice", "price", "basePrice"):
+        if key in item:
+            p = _coerce_price(item[key])
+            if p:
+                return p
+    # 2) Рекурсивно: словарь с currency PLN и числовой суммой
+    found = _deep_find(
+        item,
+        lambda k, v: isinstance(v, dict) and "currency" in v
+        and str(v.get("currency", "")).upper().startswith("PLN"),
+    )
+    if found:
+        p = _coerce_price(found)
+        if p:
+            return p
+    # 3) Рекурсивно: любое поле с ценовым именем и большим числом
+    found = _deep_find(
+        item,
+        lambda k, v: k in PRICE_KEYS and isinstance(v, (int, float))
+        and not isinstance(v, bool) and v > 10000,
+    )
+    if found:
+        return int(found)
+    return None
+
+
+def _extract_location_label(item: dict, fallback: str) -> str:
+    """Собираем метку района из всех вложенных словарей с локацией.
+
+    Ищем словарь, у которого есть district/subdivision/city, и строим
+    строку вида 'Żoliborz / Sady Żoliborskie' или 'Sady Żoliborskie, Żoliborz'.
+    """
+    loc_node = _deep_find(
+        item,
+        lambda k, v: isinstance(v, dict) and ({"district", "districtName"} & set(v.keys())),
+    ) or _deep_find(
+        item,
+        lambda k, v: isinstance(v, dict) and ({"subdivision", "subdivisionName"} & set(v.keys())),
+    )
+
+    def pick(node, *names):
+        for n in names:
+            val = node.get(n)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+        return None
+
+    if isinstance(loc_node, dict):
+        city = pick(loc_node, "city", "cityName")
+        dist = pick(loc_node, "district", "districtName")
+        sub = pick(loc_node, "subdivision", "subdivisionName", "quarter")
+
+        parts = []
+        if sub and sub != dist:
+            parts.append(sub)
+        if dist:
+            parts.append(dist)
+        if not parts and city:
+            parts.append(city)
+        label = " / ".join(parts)
+        if label:
+            return label
+
+    # 4) Fallback: текстовый адрес одной строкой
+    addr = _deep_find(
+        item,
+        lambda k, v: k in ("addressText", "fullAddress") and isinstance(v, str) and len(v) > 5,
+    )
+    if addr:
+        return addr
+
+    return fallback
 
 
 def _extract_items(next_data: dict) -> list[dict]:
@@ -59,6 +174,23 @@ def _extract_items(next_data: dict) -> list[dict]:
     return walk(pp) or []
 
 
+async def _fetch_price_from_listing(session, url: str) -> int | None:
+    """Fallback: тянем страницу объявления и берём цену из разметки.
+
+    Работает по паттерну '1 089 000 zł' — берём ПЕРВОЕ совпадение
+    с группировкой тысяч, чтобы не зацепить случайные числа.
+    """
+    try:
+        html = await fetch_html(session, url)
+    except Exception:
+        log.warning("Не удалось открыть страницу объявления для цены: %s", url)
+        return None
+    m = RE_LISTING_PRICE.search(html)
+    if not m:
+        return None
+    return int(m.group(1).replace("\u00a0", "").replace(" ", ""))
+
+
 async def parse_otodom(session, url: str, district_hint: str) -> list[Listing]:
     html = await fetch_html(session, url)
     soup = BeautifulSoup(html, "lxml")
@@ -78,12 +210,24 @@ async def parse_otodom(session, url: str, district_hint: str) -> list[Listing]:
                 continue
             link = f"https://www.otodom.pl/pl/oferta/{slug}"
 
-            price = _to_int(it.get("totalPrice"))
+            price = _extract_price(it)
+            if price is None:
+                # Цена не нашлась в выдаче — достаём со страницы объявления
+                log.info("%s: цены нет в выдаче, тяну страницу объявления", slug)
+                price = await _fetch_price_from_listing(session, link)
+
             area = _to_float(it.get("areaInSquareMeters"))
+            if area is None:
+                area = _to_float(_deep_find(
+                    it, lambda k, v: k in ("areaInSquareMeters", "area") and v))
+
             rooms_raw = it.get("roomsNumber")
             rooms = _to_int(rooms_raw)
             if rooms_raw == "more":       # у Otodom бывает "more" = 5+
                 rooms = 5
+            if rooms is None:
+                rooms = _to_int(_deep_find(
+                    it, lambda k, v: k == "roomsNumber" and v not in (None, "more")))
 
             images = it.get("images") or []
             if isinstance(images, list) and images:
@@ -92,22 +236,13 @@ async def parse_otodom(session, url: str, district_hint: str) -> list[Listing]:
             else:
                 image_url = None
 
-            # Локация: район из данных объявления (важно при wielu-lokalizacji)
-            location = it.get("location") or {}
-            if not isinstance(location, dict):
-                location = {}
-            address = location.get("address") or {}
-            district = (
-                address.get("districtName")
-                or address.get("subdivisionName")
-                or address.get("cityName")
-                or district_hint
-            )
-            sub = address.get("subdivisionName") or ""
-            if sub and sub != district:
-                district_label = f"{district} / {sub}"
-            else:
-                district_label = str(district)
+            # Район из данных объявления (важно при wielu-lokalizacji)
+            district_label = _extract_location_label(it, district_hint)
+
+            floor = it.get("floor")
+            if floor is None:
+                floor = _deep_find(it, lambda k, v: k == "floor"
+                                   and isinstance(v, (int, str)) and v != "")
 
             listings.append(Listing(
                 id=f"otodom_{slug}",
@@ -120,7 +255,7 @@ async def parse_otodom(session, url: str, district_hint: str) -> list[Listing]:
                 image_url=image_url,
                 extra={
                     "market": it.get("marketType"),
-                    "floor": location.get("floor"),
+                    "floor": floor,
                     "agency": (it.get("agency") or {}).get("name")
                               if isinstance(it.get("agency"), dict) else None,
                 },
