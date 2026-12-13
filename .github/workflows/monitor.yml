@@ -1,0 +1,40 @@
+name: Monitor
+
+on:
+  schedule:       
+    - cron: "0 */3 * * *"
+  workflow_dispatch: {}    # кнопка "Run workflow" для ручного запуска/теста
+permissions:
+  contents: write          # нужно для коммита state.json обратно
+
+concurrency:
+  group: otodom-monitor    # не запускать два цикла одновременно
+  cancel-in-progress: false
+ 
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+ 
+      - name: Install deps
+        run: pip install -r requirements.txt
+ 
+      - name: Run check
+        id: run
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.CHAT_ID }}
+        run: python main.py
+ 
+      - name: Commit state
+        if: steps.run.outputs.state_changed == 'true'
+        run: |
+          git config user.name "flatbot"
+          git config user.email "actions@github.com"
+          git add state.json
+          git commit -m "state update $(date -u +%Y-%m-%dT%H:%M:%SZ)" || echo "nothing to commit"
+          git push
