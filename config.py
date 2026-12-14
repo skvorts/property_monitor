@@ -5,13 +5,14 @@ TELEGRAM_CHAT_ID = int(os.environ["CHAT_ID"])
 
 # Максимум сообщений за один запуск (защита от спама при первом запуске).
 # Остальные объявления помечаются как "уже виденные" и не приходят.
-MAX_MESSAGES_PER_RUN = 10
+MAX_MESSAGES_PER_RUN = 20
 
 # Файл состояния: лежит в репозитории, коммитится обратно после каждого запуска
 STATE_FILE = "state.json"
 
 SEARCHES = {
-    "otodom_warszawa_multi": (
+    # Квартиры, несколько районов Варшавы одним запросом
+    "warszawa_multi": (
         "https://www.otodom.pl/pl/wyniki/sprzedaz/mieszkanie/wiele-lokalizacji"
         "?limit=36&ownerTypeSingleSelect=ALL&priceMax=1290000&areaMin=50"
         "&daysSinceCreated=3&floorsNumberMax=7"
@@ -21,6 +22,18 @@ SEARCHES = {
         "%2Cmazowieckie%2Fwarszawa%2Fwarszawa%2Fwarszawa%2Fzoliborz%2Fstary-zoliborz"
         "%2Cmazowieckie%2Fwarszawa%2Fwarszawa%2Fwarszawa%2Fsrodmiescie%2Fmuranow"
         "%2Cmazowieckie%2Fwarszawa%2Fwarszawa%2Fwarszawa%2Fwola%2Fnowolipki%5D"
+        "&by=DEFAULT&direction=DESC"
+    ),    
+    "konstancin_domy": (
+        "https://www.otodom.pl/pl/wyniki/sprzedaz/dom/mazowieckie/piaseczynski/konstancin--jeziorna"
+        "?limit=36&ownerTypeSingleSelect=ALL&daysSinceCreated=3&priceMax=2100000"
+        "&roomsNumber=%5BTHREE%2CFOUR%2CFIVE%2CSIX_OR_MORE%5D"
+        "&by=DEFAULT&direction=DESC"
+    ),
+    "piaseczno_domy": (
+        "https://www.otodom.pl/pl/wyniki/sprzedaz/dom/mazowieckie/piaseczynski/piaseczno/piaseczno"
+        "?limit=36&ownerTypeSingleSelect=ALL&daysSinceCreated=3&priceMax=2100000"
+        "&roomsNumber=%5BTHREE%2CFOUR%2CFIVE%2CSIX_OR_MORE%5D"
         "&by=DEFAULT&direction=DESC"
     ),
 }
