@@ -3,12 +3,12 @@ name: Monitor
 on:
   schedule:       
     - cron: "0 */3 * * *"
-  workflow_dispatch: {}    # кнопка "Run workflow" для ручного запуска/теста
+  workflow_dispatch: {}    
 permissions:
-  contents: write          # нужно для коммита state.json обратно
+  contents: write          
 
 concurrency:
-  group: otodom-monitor    # не запускать два цикла одновременно
+  group: otodom-monitor    
   cancel-in-progress: false
  
 jobs:
