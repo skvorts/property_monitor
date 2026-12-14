@@ -15,7 +15,7 @@ SEARCHES = {
     "warszawa_multi": (
         "https://www.otodom.pl/pl/wyniki/sprzedaz/mieszkanie/wiele-lokalizacji"
         "?limit=36&ownerTypeSingleSelect=ALL&priceMax=1290000&areaMin=50"
-        "&daysSinceCreated=3&floorsNumberMax=7"
+        "&daysSinceCreated=1&floorsNumberMax=7"
         "&roomsNumber=%5BTWO%2CTHREE%2CFOUR%2CFIVE%5D"
         "&locations=%5Bmazowieckie%2Fwarszawa%2Fwarszawa%2Fwarszawa%2Fmokotow"
         "%2Cmazowieckie%2Fwarszawa%2Fwarszawa%2Fwarszawa%2Fursynow%2Fkabaty"
@@ -26,13 +26,13 @@ SEARCHES = {
     ),    
     "konstancin_domy": (
         "https://www.otodom.pl/pl/wyniki/sprzedaz/dom/mazowieckie/piaseczynski/konstancin--jeziorna"
-        "?limit=36&ownerTypeSingleSelect=ALL&daysSinceCreated=3&priceMax=2100000"
+        "?limit=36&ownerTypeSingleSelect=ALL&daysSinceCreated=1&priceMax=2100000"
         "&roomsNumber=%5BTHREE%2CFOUR%2CFIVE%2CSIX_OR_MORE%5D"
         "&by=DEFAULT&direction=DESC"
     ),
     "piaseczno_domy": (
         "https://www.otodom.pl/pl/wyniki/sprzedaz/dom/mazowieckie/piaseczynski/piaseczno/piaseczno"
-        "?limit=36&ownerTypeSingleSelect=ALL&daysSinceCreated=3&priceMax=2100000"
+        "?limit=36&ownerTypeSingleSelect=ALL&daysSinceCreated=1&priceMax=2100000"
         "&roomsNumber=%5BTHREE%2CFOUR%2CFIVE%2CSIX_OR_MORE%5D"
         "&by=DEFAULT&direction=DESC"
     ),
