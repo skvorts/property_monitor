@@ -9,20 +9,16 @@ from parsers import fetch_html
 
 log = logging.getLogger("otodom")
 
-# Цена вида "1 089 000 zł" / "1 089 000 zł" (с неразрывными пробелами)
+# Цена вида "1 089 000 zł" (с неразрывными пробелами)
 RE_LISTING_PRICE = re.compile(r"(\d{1,3}(?:[ \u00a0]\d{3})+)\s*zł")
 
 PRICE_KEYS = {"totalPrice", "price", "basePrice", "amount", "value"}
 LOCATION_KEYS = {"district", "districtName", "subdivision", "subdivisionName",
                  "city", "cityName", "region", "street", "addressText"}
 
-EMPTY_TEXT_MARKERS = (
-    "Nie znaleziono",
-    "Brak ogłoszeń",
-    "Brak wyników",
-    "nieznalone wszedł",
-)
-EMPTY_TEXT_MARKERS = tuple(m.lower() for m in EMPTY_TEXT_MARKERS[:3])
+# Маркеры «поиск ничего не нашёл» в тексте страницы (в нижнем регистре)
+EMPTY_TEXT_MARKERS = ("nie znaleziono", "brak ogłoszeń", "brak wyników")
+
 
 def _to_int(val) -> int | None:
     try:
@@ -180,7 +176,9 @@ def _extract_items(next_data: dict) -> list[dict]:
 
     return walk(pp) or []
 
+
 def _search_looks_empty(next_data: dict, html: str) -> bool:
+    """True, если Otodom честно ответил «ничего не найдено» (это не ошибка)."""
     pp = (next_data.get("props") or {}).get("pageProps") or {}
     ads = (pp.get("data") or {}).get("searchAds")
 
@@ -193,6 +191,7 @@ def _search_looks_empty(next_data: dict, html: str) -> bool:
 
     html_lower = html.lower()
     return any(m in html_lower for m in EMPTY_TEXT_MARKERS)
+
 
 async def _fetch_price_from_listing(session, url: str) -> int | None:
     """Fallback: тянем страницу объявления и берём цену из разметки.
@@ -218,11 +217,16 @@ async def parse_otodom(session, url: str, district_hint: str) -> list[Listing]:
     if not script or not script.string:
         raise RuntimeError("Otodom: __NEXT_DATA__ не найден (смена формата?)")
 
-    items = _extract_items(json.loads(script.string))
+    next_data = json.loads(script.string)
+    items = _extract_items(next_data)
     if not items:
         if _search_looks_empty(next_data, html):
-            return []          
-        raise RuntimeError(...)  # настоящий сбой (блокировка, map-вид, смена вёрстки)
+            log.info("%s: поиск пуст — 0 объявлений (это не ошибка)", district_hint)
+            return []
+        raise RuntimeError(
+            "Otodom: 0 объявлений распознано. Причины: viewType=map в URL "
+            "(map-вид не отдаёт список в SSR), блокировка IP или смена формата"
+        )
 
     listings: list[Listing] = []
     for it in items:
