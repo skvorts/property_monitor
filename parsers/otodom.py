@@ -220,7 +220,9 @@ async def parse_otodom(session, url: str, district_hint: str) -> list[Listing]:
 
     items = _extract_items(json.loads(script.string))
     if not items:
-        raise RuntimeError("Otodom: 0 объявлений распознано (возможна блокировка)")
+        if _search_looks_empty(next_data, html):
+            return []          
+        raise RuntimeError(...)  # настоящий сбой (блокировка, map-вид, смена вёрстки)
 
     listings: list[Listing] = []
     for it in items:
