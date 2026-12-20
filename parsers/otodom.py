@@ -16,6 +16,13 @@ PRICE_KEYS = {"totalPrice", "price", "basePrice", "amount", "value"}
 LOCATION_KEYS = {"district", "districtName", "subdivision", "subdivisionName",
                  "city", "cityName", "region", "street", "addressText"}
 
+EMPTY_TEXT_MARKERS = (
+    "Nie znaleziono",
+    "Brak ogłoszeń",
+    "Brak wyników",
+    "nieznalone wszedł",
+)
+EMPTY_TEXT_MARKERS = tuple(m.lower() for m in EMPTY_TEXT_MARKERS[:3])
 
 def _to_int(val) -> int | None:
     try:
@@ -173,6 +180,19 @@ def _extract_items(next_data: dict) -> list[dict]:
 
     return walk(pp) or []
 
+def _search_looks_empty(next_data: dict, html: str) -> bool:
+    pp = (next_data.get("props") or {}).get("pageProps") or {}
+    ads = (pp.get("data") or {}).get("searchAds")
+
+    if isinstance(ads, dict) and ads:
+        total = ads.get("totalResults")
+        if total == 0:
+            return True
+        if ads.get("items") == [] and total in (None, 0):
+            return True
+
+    html_lower = html.lower()
+    return any(m in html_lower for m in EMPTY_TEXT_MARKERS)
 
 async def _fetch_price_from_listing(session, url: str) -> int | None:
     """Fallback: тянем страницу объявления и берём цену из разметки.
